@@ -1,0 +1,16 @@
+# Flutter
+build/
+.dart_tool/
+.packages
+.pub/
+
+# Android / iOS build
+android/.gradle/
+android/app/build/
+ios/Pods/
+
+# Node (backend)
+node_modules/
+
+# Misc
+.env

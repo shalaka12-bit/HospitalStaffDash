@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "32812086625",
+    "project_id": "icu-allocation-system-f2fdd",
+    "storage_bucket": "icu-allocation-system-f2fdd.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:32812086625:android:6355e988c5304412a4c120",
+        "android_client_info": {
+          "package_name": "ICU_alloacation.system"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBc8kudu6eruAwEoW8QwlsZDL8ebB1R51g"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:32812086625:android:b482a1492d9ea63ea4c120",
+        "android_client_info": {
+          "package_name": "com.example.frontend"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBc8kudu6eruAwEoW8QwlsZDL8ebB1R51g"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
