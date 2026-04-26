@@ -1,9 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:geolocator/geolocator.dart';
 
-import '../widgets/analytics_card.dart';
 import '../widgets/summary_card.dart';
 import '../widgets/usage_chart.dart';
 
@@ -17,48 +15,36 @@ class Dashboard extends StatefulWidget {
 class _DashboardState extends State<Dashboard> {
   String selectedDistrict = "All";
 
-  double? userLat;
-  double? userLng;
+  /// Safe hospital name
+  String getHospitalName(Map<String, dynamic> data, int index) {
+    final keys = ['name', 'Name', 'hospital_name', 'hospital'];
 
-  // 📍 GET LOCATION
-  Future<void> getUserLocation() async {
-    bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
-    if (!serviceEnabled) return;
-
-    LocationPermission permission = await Geolocator.checkPermission();
-
-    if (permission == LocationPermission.denied) {
-      permission = await Geolocator.requestPermission();
+    for (final key in keys) {
+      if (data.containsKey(key) && data[key] != null) {
+        final value = data[key].toString().trim();
+        if (value.isNotEmpty) {
+          return value;
+        }
+      }
     }
 
-    Position position = await Geolocator.getCurrentPosition();
-
-    setState(() {
-      userLat = position.latitude;
-      userLng = position.longitude;
-    });
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text("Location: $userLat, $userLng")),
-    );
+    return "Hospital ${index + 1}";
   }
 
-  // 🗺 OPEN MAP
-  void openMap(double lat, double lng) async {
-    final Uri url = Uri.parse(
-        "https://www.google.com/maps/search/?api=1&query=$lat,$lng");
+  /// Safe district
+  String getDistrict(Map<String, dynamic> data) {
+    final district = data['district']?.toString().trim();
 
-    if (await canLaunchUrl(url)) {
-      await launchUrl(url);
+    if (district != null && district.isNotEmpty) {
+      return district;
     }
+
+    return "District Not Assigned";
   }
 
-  // 🏥 NEARBY
-  void openNearbyHospitals() async {
-    if (userLat == null) return;
-
-    final Uri url = Uri.parse(
-        "https://www.google.com/maps/search/hospitals+near+$userLat,$userLng");
+  Future<void> openMap(double lat, double lng) async {
+    final Uri url =
+        Uri.parse("https://www.google.com/maps/search/?api=1&query=$lat,$lng");
 
     if (await canLaunchUrl(url)) {
       await launchUrl(url);
@@ -68,49 +54,61 @@ class _DashboardState extends State<Dashboard> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text("ICU Dashboard")),
+      appBar: AppBar(
+        title: const Text("ICU Dashboard"),
+        centerTitle: true,
+      ),
       body: StreamBuilder<QuerySnapshot>(
-        stream: FirebaseFirestore.instance
-            .collection('hospitals')
-            .snapshots(),
+        stream: FirebaseFirestore.instance.collection('hospitals').snapshots(),
         builder: (context, snapshot) {
-
           if (!snapshot.hasData) {
             return const Center(child: CircularProgressIndicator());
           }
 
           final docs = snapshot.data!.docs;
 
-          // DISTRICTS
           Set<String> districts = {"All"};
-          for (var doc in docs) {
-            final data = doc.data() as Map<String, dynamic>;
-            districts.add(data['district'] ?? "Unknown");
+          Map<String, double> districtUsage = {};
+
+          for (int i = 0; i < docs.length; i++) {
+            final data = docs[i].data() as Map<String, dynamic>;
+
+            final district = getDistrict(data);
+
+            int icuTotal = data['icu_total'] ?? 1;
+            int icuAvailable = data['icu_available'] ?? 0;
+
+            double usage = ((icuTotal - icuAvailable) / icuTotal) * 100;
+
+            districts.add(district);
+
+            districtUsage[district] =
+                ((districtUsage[district] ?? 0) + usage) / 2;
           }
 
-          // FILTER
           final filteredDocs = selectedDistrict == "All"
               ? docs
               : docs.where((doc) {
                   final data = doc.data() as Map<String, dynamic>;
-                  return data['district'] == selectedDistrict;
+                  return getDistrict(data) == selectedDistrict;
                 }).toList();
 
-          // SUMMARY
           int totalHospitals = filteredDocs.length;
           int totalPatients = 0;
           double totalIcuUsage = 0;
           double totalOxygenUsage = 0;
 
-          List<Map<String, dynamic>> rankedHospitals = [];
+          String recommendedHospital = "Best Available Hospital";
+          double bestScore = -1;
 
-          for (var doc in filteredDocs) {
-            final data = doc.data() as Map<String, dynamic>;
+          for (int i = 0; i < filteredDocs.length; i++) {
+            final data = filteredDocs[i].data() as Map<String, dynamic>;
+
+            final hospitalName = getHospitalName(data, i);
 
             int patients = data['patients'] ?? 0;
             int icuAvailable = data['icu_available'] ?? 0;
             int icuTotal = data['icu_total'] ?? 1;
-
             int oxygenAvailable = data['oxygen_available'] ?? 0;
             int oxygenTotal = data['oxygen_total'] ?? 1;
 
@@ -124,18 +122,15 @@ class _DashboardState extends State<Dashboard> {
             totalOxygenUsage += oxygenUsage;
 
             double score =
-                (patients * 0.5) +
-                (icuAvailable * 0.3) +
-                (oxygenAvailable * 0.2);
+                (icuAvailable * 0.5) +
+                (oxygenAvailable * 0.3) -
+                (patients * 0.2);
 
-            rankedHospitals.add({
-              "name": data['name'] ?? "Unknown",
-              "score": score,
-            });
+            if (score > bestScore) {
+              bestScore = score;
+              recommendedHospital = hospitalName;
+            }
           }
-
-          rankedHospitals
-              .sort((a, b) => b['score'].compareTo(a['score']));
 
           double avgIcuUsage =
               totalHospitals == 0 ? 0 : (totalIcuUsage / totalHospitals) * 100;
@@ -146,123 +141,114 @@ class _DashboardState extends State<Dashboard> {
           return SingleChildScrollView(
             child: Column(
               children: [
-
-                // 📍 LOCATION BUTTONS
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                  children: [
-                    ElevatedButton.icon(
-                      onPressed: getUserLocation,
-                      icon: const Icon(Icons.my_location),
-                      label: const Text("Detect Location"),
-                    ),
-                    ElevatedButton.icon(
-                      onPressed: openNearbyHospitals,
-                      icon: const Icon(Icons.local_hospital),
-                      label: const Text("Nearby"),
-                    ),
-                  ],
-                ),
-
-                const SizedBox(height: 10),
-
-                // DROPDOWN
+                /// District filter
                 Padding(
-                  padding: const EdgeInsets.all(10),
-                  child: DropdownButton<String>(
+                  padding: const EdgeInsets.all(12),
+                  child: DropdownButtonFormField<String>(
                     value: selectedDistrict,
-                    isExpanded: true,
-                    items: districts.map((d) {
+                    items: districts.map((district) {
                       return DropdownMenuItem(
-                        value: d,
-                        child: Text(d),
+                        value: district,
+                        child: Text(district),
                       );
                     }).toList(),
-                    onChanged: (v) {
+                    onChanged: (value) {
                       setState(() {
-                        selectedDistrict = v!;
+                        selectedDistrict = value!;
                       });
                     },
                   ),
                 ),
 
-                // SUMMARY
                 SummaryCard(
                   totalHospitals: totalHospitals,
                   totalPatients: totalPatients,
                   avgIcuUsage: avgIcuUsage,
                 ),
 
-                const SizedBox(height: 10),
-
-                // CHART
                 UsageChart(
                   icuUsage: avgIcuUsage,
                   oxygenUsage: avgOxygenUsage,
                 ),
 
-                const SizedBox(height: 10),
+                /// Recommended hospital
+                Card(
+                  color: Colors.green.shade100,
+                  margin: const EdgeInsets.all(12),
+                  child: ListTile(
+                    leading: const Icon(Icons.local_hospital),
+                    title: const Text("Recommended Hospital"),
+                    subtitle: Text(recommendedHospital),
+                  ),
+                ),
 
-                // 🏥 RECOMMENDED
-                if (rankedHospitals.isNotEmpty)
-                  Card(
-                    color: Colors.green[100],
-                    margin: const EdgeInsets.all(10),
-                    child: ListTile(
-                      title: const Text("🏥 Recommended Hospital"),
-                      subtitle: Text(
-                        rankedHospitals[0]['name'],
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
+                /// District tracking
+                const Padding(
+                  padding: EdgeInsets.all(10),
+                  child: Text(
+                    "District ICU Tracking",
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
                     ),
                   ),
+                ),
 
-                // LIST
+                ...districtUsage.entries.map((entry) {
+                  return ListTile(
+                    leading: const Icon(Icons.location_city),
+                    title: Text(entry.key),
+                    subtitle:
+                        Text("ICU Usage: ${entry.value.toStringAsFixed(1)}%"),
+                  );
+                }),
+
+                const Divider(),
+
+                /// Hospital list
                 ListView.builder(
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
                   itemCount: filteredDocs.length,
                   itemBuilder: (context, index) {
-
                     final data =
                         filteredDocs[index].data() as Map<String, dynamic>;
 
-                    final name = data['name'] ?? 'Unknown';
-                    final district = data['district'] ?? 'Unknown';
+                    final name = getHospitalName(data, index);
+                    final district = getDistrict(data);
 
-                    final icuAvailable = data['icu_available'] ?? 0;
-                    final icuTotal = data['icu_total'] ?? 0;
+                    int icuAvailable = data['icu_available'] ?? 0;
+                    int icuTotal = data['icu_total'] ?? 1;
+                    int oxygenAvailable = data['oxygen_available'] ?? 0;
+                    int oxygenTotal = data['oxygen_total'] ?? 0;
 
-                    final oxygenAvailable = data['oxygen_available'] ?? 0;
-                    final oxygenTotal = data['oxygen_total'] ?? 0;
+                    double lat = (data['latitude'] ?? 0).toDouble();
+                    double lng = (data['longitude'] ?? 0).toDouble();
 
-                    final lat = (data['latitude'] ?? 0).toDouble();
-                    final lng = (data['longitude'] ?? 0).toDouble();
-
-                    double distance = 0;
-                    if (userLat != null && userLng != null) {
-                      distance = Geolocator.distanceBetween(
-                        userLat!,
-                        userLng!,
-                        lat,
-                        lng,
-                      ) / 1000;
-                    }
+                    double load = (icuTotal - icuAvailable) / icuTotal;
+                    bool overloaded = load > 0.8;
 
                     return Card(
-                      elevation: 5,
                       margin: const EdgeInsets.all(10),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
                       child: ListTile(
-                        title: Text("$name ($district)"),
+                        title: Text(name),
                         subtitle: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text("ICU: $icuAvailable/$icuTotal | Oxygen: $oxygenAvailable/$oxygenTotal"),
-                            if (userLat != null)
-                              Text("Distance: ${distance.toStringAsFixed(2)} km"),
+                            Text("📍 $district"),
+                            Text("🛏 ICU: $icuAvailable / $icuTotal"),
+                            Text("🫁 Oxygen: $oxygenAvailable / $oxygenTotal"),
+                            Text(
+                              overloaded
+                                  ? "🚨 High ICU Load"
+                                  : "✅ Stable Capacity",
+                              style: TextStyle(
+                                color: overloaded
+                                    ? Colors.red
+                                    : Colors.green,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
                           ],
                         ),
                         trailing: IconButton(
